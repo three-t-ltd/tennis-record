@@ -1,5 +1,5 @@
 // Service Worker ― アプリ本体をキャッシュしてオフライン起動を可能にする
-const CACHE = 'tennis-rec-v12';
+const CACHE = 'tennis-rec-v13';
 const ASSETS = [
   './',
   './index.html',

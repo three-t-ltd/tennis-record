@@ -42,6 +42,33 @@ function initials(name) {
   return (name || '?').trim().slice(0, 2);
 }
 
+// 写真があれば写真、無ければイニシャルのアバターを返す
+function avatarNode(photo, color, name, cls = '') {
+  const el = h('div', { class: 'player-avatar ' + cls, style: photo ? 'background:#e6ebe4' : `background:${color || '#16a34a'}` });
+  if (photo) el.append(h('img', { class: 'avatar-img', src: photo, alt: '' }));
+  else el.textContent = initials(name);
+  return el;
+}
+
+// 写真ピッカー（タップで撮影/選択→縮小して state.photo に保存）
+function avatarPicker(state, cls = '', onChange) {
+  const input = h('input', { type: 'file', accept: 'image/*', style: 'display:none' });
+  const btn = h('button', { class: 'avatar-picker ' + cls, type: 'button', title: '写真を設定' });
+  const draw = () => { btn.innerHTML = ''; btn.append(avatarNode(state.photo, state.color, state.name, cls), h('span', { class: 'cam-badge' }, '📷')); };
+  btn.addEventListener('click', () => input.click());
+  input.addEventListener('change', async () => {
+    if (input.files[0]) {
+      try { state.photo = await compressImage(input.files[0], 400, 0.78); draw(); if (onChange) onChange(state.photo); }
+      catch { /* ignore */ }
+    }
+    input.value = '';
+  });
+  draw();
+  const wrap = h('div', { class: 'avatar-picker-wrap' }, btn, input);
+  wrap.redraw = draw;
+  return wrap;
+}
+
 // ============================================================
 //  ブート
 // ============================================================
@@ -198,7 +225,7 @@ async function renderHome() {
       const l = pm.length - w;
       const rate = pm.length ? Math.round(w / pm.length * 100) : 0;
       grid.append(h('button', { class: 'player-card', style: `--accent:${p.color || '#16a34a'}`, onclick: () => go('#/player/' + p.id) },
-        h('div', { class: 'player-avatar', style: `background:${p.color || '#16a34a'}` }, initials(p.name)),
+        avatarNode(p.photo, p.color, p.name),
         h('div', { class: 'player-info' },
           h('div', { class: 'player-name' }, p.name),
           h('div', { class: 'player-record' }, `${w}勝 ${l}敗`, pm.length ? h('span', { class: 'winrate' }, ` ・ 勝率${rate}%`) : ''),
@@ -273,7 +300,7 @@ async function renderPlayerDetail(id) {
   const rate = done.length ? Math.round(w / done.length * 100) : 0;
 
   c.append(h('div', { class: 'player-hero', style: `--accent:${p.color || '#16a34a'}` },
-    h('div', { class: 'player-avatar lg', style: `background:${p.color || '#16a34a'}` }, initials(p.name)),
+    avatarNode(p.photo, p.color, p.name, 'lg'),
     h('div', { class: 'ph-info' },
       h('div', { class: 'ph-name' }, p.name),
       h('div', { class: 'ph-record' }, `${w}勝 ${l}敗`, done.length ? h('span', { class: 'winrate' }, ` ・ 勝率${rate}%`) : ''),
@@ -303,9 +330,13 @@ async function renderPlayers() {
   const players = await store.getPlayers();
   const list = h('div', { class: 'match-list' });
   for (const p of players) {
+    const pstate = { photo: p.photo, color: p.color, name: p.name };
+    const picker = avatarPicker(pstate, 'sm', async (photo) => {
+      await store.savePlayer({ ...p, photo }); toast('写真を更新しました');
+    });
     list.append(h('div', { class: 'player-edit-row' },
+      picker,
       h('button', { class: 'per-main', onclick: () => go('#/player/' + p.id) },
-        h('div', { class: 'player-avatar sm', style: `background:${p.color}` }, initials(p.name)),
         h('div', { class: 'grow' }, h('div', { class: 'player-name' }, p.name), h('div', { class: 'per-sub' }, '記録を見る ›')),
       ),
       h('button', { class: 'icon-btn', title: '削除', onclick: async () => {
@@ -317,16 +348,20 @@ async function renderPlayers() {
 
   // 追加フォーム
   let selColor = COLORS[players.length % COLORS.length];
+  const pstate = { photo: null, color: selColor, name: '' };
+  const picker = avatarPicker(pstate, 'lg');
   const nameInput = h('input', { class: 'input', type: 'text', placeholder: '選手名（例：太郎）', maxlength: '20' });
+  nameInput.addEventListener('input', () => { pstate.name = nameInput.value; picker.redraw(); });
   const swatches = h('div', { class: 'swatches' },
     ...COLORS.map(col => {
       const b = h('button', { class: 'swatch' + (col === selColor ? ' on' : ''), style: `background:${col}`, onclick: () => {
-        selColor = col; swatches.querySelectorAll('.swatch').forEach(s => s.classList.remove('on')); b.classList.add('on');
+        selColor = col; pstate.color = col; picker.redraw(); swatches.querySelectorAll('.swatch').forEach(s => s.classList.remove('on')); b.classList.add('on');
       } });
       return b;
     }));
   c.append(h('div', { class: 'card form-card' },
     h('h3', {}, '選手を追加'),
+    h('div', { class: 'avatar-center' }, picker, h('div', { class: 'avatar-hint' }, 'タップで写真を設定')),
     h('label', { class: 'label' }, '名前'),
     nameInput,
     h('label', { class: 'label' }, 'カラー'),
@@ -334,7 +369,7 @@ async function renderPlayers() {
     h('button', { class: 'btn btn-primary full', onclick: async () => {
       const name = nameInput.value.trim();
       if (!name) { nameInput.focus(); return; }
-      await store.savePlayer({ name, color: selColor });
+      await store.savePlayer({ name, color: selColor, photo: pstate.photo });
       renderPlayers();
     } }, '追加する'),
   ));
@@ -391,6 +426,9 @@ async function renderNewMatch() {
     }));
 
   const opp = h('input', { class: 'input', type: 'text', placeholder: '相手の名前', value: form.opponentName });
+  const oppState = { photo: null, color: '#64748b', name: '' };
+  const oppPicker = avatarPicker(oppState, 'sm', null);
+  opp.addEventListener('input', () => { oppState.name = opp.value; oppPicker.redraw(); });
   const dateI = h('input', { class: 'input', type: 'date', value: form.date });
   const tour = h('input', { class: 'input', type: 'text', placeholder: '大会名（例：◯◯ジュニア選手権）' });
   const round = h('input', { class: 'input', type: 'text', placeholder: 'ラウンド（例：2回戦）' });
@@ -403,9 +441,8 @@ async function renderNewMatch() {
   c.append(h('div', { class: 'card form-card' },
     field('選手', playerSel),
     field('試合形式', presetSel),
-    h('div', { class: 'form-2col' },
-      field('相手', opp),
-      field('日付', dateI)),
+    field('相手', h('div', { class: 'opp-row' }, oppPicker, h('div', { class: 'grow' }, opp))),
+    field('日付', dateI),
     field('大会名', tour),
     field('ラウンド', round),
     field('サーフェス', surfaceSel),
@@ -421,7 +458,9 @@ async function renderNewMatch() {
         playerId: form.playerId,
         playerName: player.name,
         playerColor: player.color,
+        playerPhoto: player.photo || null,
         opponentName: opp.value.trim() || '相手',
+        opponentPhoto: oppState.photo || null,
         date: dateI.value || todayStr(),
         tournament: tour.value.trim(),
         round: round.value.trim(),
@@ -786,14 +825,17 @@ function summaryCard(match, names, title, scoreA, scoreB, rows, sub) {
   } else if (outcome === 'abandoned') {
     banner = h('div', { class: 'sum-banner abandoned' }, '⏹ 記録中断（勝敗なし）');
   }
+  const oppAvatar = match.opponentPhoto
+    ? avatarNode(match.opponentPhoto, '#64748b', names[1], 'sm')
+    : h('div', { class: 'player-avatar sm opp' }, '🎾');
   const head = h('div', { class: 'sum-head' },
     h('div', { class: 'sum-player' },
-      h('div', { class: 'player-avatar sm', style: `background:${match.playerColor || '#16a34a'}` }, initials(names[0])),
+      avatarNode(match.playerPhoto, match.playerColor, names[0], 'sm'),
       h('span', { class: 'sum-name' }, esc(names[0]))),
     h('div', { class: 'sum-score' }, h('b', { class: (!neutral && won) ? 'lead' : '' }, String(scoreA)), h('span', { class: 'sum-dash' }, '–'), h('b', { class: (!neutral && !won) ? 'lead' : '' }, String(scoreB))),
     h('div', { class: 'sum-player right' },
       h('span', { class: 'sum-name' }, esc(names[1])),
-      h('div', { class: 'player-avatar sm opp' }, '🎾')),
+      oppAvatar),
   );
 
   const list = h('div', { class: 'sum-rows' }, ...rows.map(r => {
